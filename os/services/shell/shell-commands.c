@@ -66,6 +66,7 @@
 #endif
 #include "net/routing/routing.h"
 #include "net/mac/llsec802154.h"
+#include "net/netstack.h"
 
 /* For RPL-specific commands */
 #if ROUTING_CONF_RPL_LITE
@@ -485,6 +486,172 @@ PT_THREAD(cmd_macaddr(struct pt *pt, shell_output_func output, char *args))
   SHELL_OUTPUT(output, "Node MAC address: ");
   shell_output_lladdr(output, &linkaddr_node_addr);
   SHELL_OUTPUT(output, "\n");
+
+  PT_END(pt);
+}
+/*---------------------------------------------------------------------------*/
+static
+PT_THREAD(cmd_mac(struct pt *pt, shell_output_func output, char *args))
+{
+  char *next_args;
+
+  PT_BEGIN(pt);
+
+  SHELL_ARGS_INIT(args, next_args);
+  SHELL_ARGS_NEXT(args, next_args);
+
+  if(args == NULL) {
+    SHELL_OUTPUT(output, "MAC layer: %s\n", NETSTACK_MAC.name);
+  } else if(!strcmp(args, "on")) {
+    SHELL_OUTPUT(output, "Turning the MAC layer on: %d\n", NETSTACK_MAC.on());
+  } else if(!strcmp(args, "off")) {
+    SHELL_OUTPUT(output, "Turning the MAC layer off: %d\n",
+                 NETSTACK_MAC.off());
+  } else {
+    SHELL_OUTPUT(output, "Unknown argument: %s\n", args);
+  }
+
+  PT_END(pt);
+}
+/*---------------------------------------------------------------------------*/
+/*
+ * The radio parameters the radio command reads and sets. The current RSSI
+ * and the power mode are left out: some drivers wait for an RSSI sample
+ * that never completes while the receiver is off, and the power mode
+ * belongs to the MAC layer, which turns the radio on and off itself.
+ */
+static const struct {
+  const char *name;
+  radio_param_t param;
+  uint8_t settable;
+} radio_params[] = {
+  { "channel",       RADIO_PARAM_CHANNEL,           1 },
+  { "txpower",       RADIO_PARAM_TXPOWER,           1 },
+  { "cca-threshold", RADIO_PARAM_CCA_THRESHOLD,     1 },
+  { "pan-id",        RADIO_PARAM_PAN_ID,            1 },
+  { "last-rssi",     RADIO_PARAM_LAST_RSSI,         0 },
+  { "last-lqi",      RADIO_PARAM_LAST_LINK_QUALITY, 0 },
+};
+
+static const struct {
+  const char *name;
+  radio_param_t min;
+  radio_param_t max;
+} radio_ranges[] = {
+  { "channel", RADIO_CONST_CHANNEL_MIN, RADIO_CONST_CHANNEL_MAX },
+  { "txpower", RADIO_CONST_TXPOWER_MIN, RADIO_CONST_TXPOWER_MAX },
+};
+/*---------------------------------------------------------------------------*/
+static const char *
+radio_result_name(radio_result_t result)
+{
+  switch(result) {
+  case RADIO_RESULT_OK:
+    return "ok";
+  case RADIO_RESULT_NOT_SUPPORTED:
+    return "not supported";
+  case RADIO_RESULT_INVALID_VALUE:
+    return "invalid value";
+  default:
+    return "error";
+  }
+}
+/*---------------------------------------------------------------------------*/
+static void
+radio_output_param(shell_output_func output, unsigned i)
+{
+  radio_value_t value;
+  radio_result_t result = NETSTACK_RADIO.get_value(radio_params[i].param,
+                                                   &value);
+
+  if(result != RADIO_RESULT_OK) {
+    SHELL_OUTPUT(output, "-- %s: %s\n", radio_params[i].name,
+                 radio_result_name(result));
+  } else if(radio_params[i].param == RADIO_PARAM_PAN_ID) {
+    SHELL_OUTPUT(output, "-- %s: 0x%04x\n", radio_params[i].name,
+                 (unsigned)value);
+  } else {
+    SHELL_OUTPUT(output, "-- %s: %d\n", radio_params[i].name, value);
+  }
+}
+/*---------------------------------------------------------------------------*/
+static
+PT_THREAD(cmd_radio(struct pt *pt, shell_output_func output, char *args))
+{
+  char *next_args;
+  char *name;
+  char *end;
+  long value;
+  unsigned i;
+
+  PT_BEGIN(pt);
+
+  SHELL_ARGS_INIT(args, next_args);
+  SHELL_ARGS_NEXT(args, next_args);
+
+  if(args != NULL && !strcmp(args, "help")) {
+    SHELL_OUTPUT(output, "'> radio': shows the radio parameters\n");
+    SHELL_OUTPUT(output, "'> radio <param>': shows one parameter\n");
+    SHELL_OUTPUT(output, "'> radio <param> <value>': sets one parameter\n");
+    SHELL_OUTPUT(output, "Parameters:");
+    for(i = 0; i < sizeof(radio_params) / sizeof(radio_params[0]); i++) {
+      SHELL_OUTPUT(output, " %s%s", radio_params[i].name,
+                   radio_params[i].settable ? "" : " (read-only)");
+    }
+    SHELL_OUTPUT(output, "\n");
+    PT_EXIT(pt);
+  }
+
+  if(args == NULL) {
+    SHELL_OUTPUT(output, "Radio parameters:\n");
+    for(i = 0; i < sizeof(radio_params) / sizeof(radio_params[0]); i++) {
+      radio_output_param(output, i);
+    }
+    for(i = 0; i < sizeof(radio_ranges) / sizeof(radio_ranges[0]); i++) {
+      radio_value_t min, max;
+      if(NETSTACK_RADIO.get_value(radio_ranges[i].min, &min)
+         == RADIO_RESULT_OK
+         && NETSTACK_RADIO.get_value(radio_ranges[i].max, &max)
+         == RADIO_RESULT_OK) {
+        SHELL_OUTPUT(output, "-- %s range: %d to %d\n", radio_ranges[i].name,
+                     min, max);
+      }
+    }
+    PT_EXIT(pt);
+  }
+
+  name = args;
+  for(i = 0; i < sizeof(radio_params) / sizeof(radio_params[0]); i++) {
+    if(!strcmp(name, radio_params[i].name)) {
+      break;
+    }
+  }
+  if(i == sizeof(radio_params) / sizeof(radio_params[0])) {
+    SHELL_OUTPUT(output, "Unknown radio parameter: %s\n", name);
+    PT_EXIT(pt);
+  }
+
+  SHELL_ARGS_NEXT(args, next_args);
+  if(args == NULL) {
+    radio_output_param(output, i);
+    PT_EXIT(pt);
+  }
+
+  if(!radio_params[i].settable) {
+    SHELL_OUTPUT(output, "%s is read-only\n", radio_params[i].name);
+    PT_EXIT(pt);
+  }
+
+  /* Base 0, so that a PAN ID can be given in hexadecimal. */
+  value = strtol(args, &end, 0);
+  if(*args == '\0' || *end != '\0') {
+    SHELL_OUTPUT(output, "Invalid value: %s\n", args);
+    PT_EXIT(pt);
+  }
+
+  SHELL_OUTPUT(output, "Setting %s to %ld: %s\n", radio_params[i].name, value,
+               radio_result_name(NETSTACK_RADIO.set_value(radio_params[i].param,
+                                                          value)));
 
   PT_END(pt);
 }
@@ -998,6 +1165,8 @@ const struct shell_command_t builtin_shell_commands[] = {
   { "reboot",               cmd_reboot,               "'> reboot': Reboot the board by watchdog_reboot()" },
   { "log",                  cmd_log,                  "'> log module level': Sets log level (0--4) for a given module (or \"all\"). For module \"mac\", level 4 also enables per-slot logging." },
   { "mac-addr",             cmd_macaddr,               "'> mac-addr': Shows the node's MAC address" },
+  { "mac",                  cmd_mac,                  "'> mac [on|off]': Shows the MAC layer, or turns it on or off" },
+  { "radio",                cmd_radio,                "'> radio [param [value]]': Shows or sets radio parameters. 'radio help' lists them" },
 #if NETSTACK_CONF_WITH_IPV6
   { "ip-addr",              cmd_ipaddr,               "'> ip-addr': Shows all IPv6 addresses" },
   { "ip-nbr",               cmd_ip_neighbors,         "'> ip-nbr': Shows all IPv6 neighbors" },

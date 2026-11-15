@@ -36,7 +36,8 @@ Available commands:
 '> rpl-status': Shows a summary of the current RPL state
 '> rpl-nbr': Shows the RPL neighbor table
 '> routes': Shows the route entries
-'> radio help': Shows radio command usage.
+'> mac [on|off]': Shows the MAC layer, or turns it on or off
+'> radio [param [value]]': Shows or sets radio parameters. 'radio help' lists them
 '> leds [on/off led]': Controls the leds.
 ```
 
@@ -50,6 +51,12 @@ Node IPv6 addresses:
 ```
 
 Awesome, our node already has an IPv6 address! This is a link-local address (prefix `fe80`), auto-configured from the node's MAC address through EUI-64. We will get started with IPv6 communication in [tutorial:ipv6-ping].
+
+## Radio and MAC layer
+
+`radio` shows the radio's channel, TX power, CCA threshold, PAN ID, and the RSSI and link quality of the last received frame, as far as the radio driver supports them. `radio <param> <value>` sets one of the first four, for example `radio channel 20` or `radio txpower -8`. The values are passed to the driver as they are, so their units and valid ranges depend on the driver. A node on a different channel than its neighbors cannot reach them.
+
+`mac off` turns the MAC layer off, and `mac on` turns it on again. What off means depends on the MAC layer. CSMA only turns the radio off, and the radio driver turns it on again for the next transmission, so the node keeps communicating. Other MAC layers may stop their periodic activity until they are turned on again. The radio itself has no on/off command, because the MAC layer turns it on and off as it needs to, and would override such a command.
 
 ## Troubleshooting: it doesn't work!!!
 If you can see device output, but nothing happens after hitting the return key, the problem is most likely related to the End-of-Line character sent by your terminal emulator when you hit return. Contiki-NG's serial line code only interprets the `LF` char (`0x0A` / `\n`) as an EOL. Some terminal emulators send `CR` instead (`0x0D` / `\r`) and Contiki-NG's serial line code does not interpret this character as an EOL. This is a well-known problem with PuTTY.
